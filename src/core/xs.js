@@ -22,6 +22,16 @@ import { splitPasses } from './stamp.js';
 
 export const XS_APP = { appVersion: '1.7.30', canvasVersion: '2.16.2' };
 export const BED = { w: 600, h: 308 }; // xTool P2 working area (mm)
+// The material the stamps are made of, set in the project as xTool Studio 1.9.11 saves it when the shop picks it
+// (xTool's material 2038, 2.3 mm thick, with the air settings and warnings xTool stores with it). Only the material
+// is set: xTool's "patches" with its own recommended power/speed for that material are left out, so the layers keep
+// the stamp settings below.
+export const XS_MATERIAL = {
+  material: 2038, thickness: 2.3,
+  extra: { glbModel: null, purifierV3Gear: 35, backpackPurifierGear: 75, ap2miniPurifierGear: 0,
+    xcsUsed: ['glbModel', 'purifierV3Gear', 'backpackPurifierGear', 'ap2miniPurifierGear', 'axis_y_transmission_ratio_roll_material'],
+    fanGear: 3, purifierGear: 3, precautionCodes: ['FLAMMABLE', 'CLEAN_AFTER', 'ODOR_PROTECTION'] }
+};
 
 const LAYERS = { blue: '#2366ff', red: '#fe0002', black: '#000000' };
 export const SLOPE_COLORS = ['#ff8c00', '#ffd400', '#00b050', '#a64dff'];
@@ -162,7 +172,7 @@ export async function buildXsFiles(stamps, { cover = null, name = 'Untitled', no
         modes: {
           LASER_PLANE: {
             ignoredDisplayIds: [],
-            data: { material: 0, thickness: null, perimeter: null, diameter: null, isProcessByLayer: false, pathPlanning: 'auto', fillPlanning: 'separate', scanDirection: 'topToBottom', matchThresh: 0.7, enableOddEvenKerf: true, focalLen: null, focalLength: null },
+            data: { material: XS_MATERIAL.material, thickness: XS_MATERIAL.thickness, perimeter: null, diameter: null, isProcessByLayer: false, pathPlanning: 'auto', fillPlanning: 'separate', scanDirection: 'topToBottom', matchThresh: 0.7, enableOddEvenKerf: true, focalLen: null, focalLength: null, ...XS_MATERIAL.extra },
             profileRefs: Object.keys(profiles), patches: {}, bindings
           }
         }
