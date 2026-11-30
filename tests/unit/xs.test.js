@@ -29,7 +29,10 @@ describe('xTool project (.xs)', () => {
     const ds = J(/displays-0\.json$/).displays, prof = J('profiles.json').profiles, dev = J('devices/device-MP2-1.json');
     const mode = Object.values(dev.processing)[0].modes.LASER_PLANE;
     expect(dev).toMatchObject({ id: 'MP2-1', deviceCode: 'MP2', extId: 'P2', extName: 'P2', power: [55] });
-    expect(mode.data).toEqual({ material: 0, thickness: null, perimeter: null, diameter: null, isProcessByLayer: false, pathPlanning: 'auto', fillPlanning: 'separate', scanDirection: 'topToBottom', matchThresh: 0.7, enableOddEvenKerf: true, focalLen: null, focalLength: null });
+    // the stamp material is set, as xTool Studio saves it once picked (the shop's project, 1.9.11)
+    expect(mode.data).toEqual({ material: 2038, thickness: 2.3, perimeter: null, diameter: null, isProcessByLayer: false, pathPlanning: 'auto', fillPlanning: 'separate', scanDirection: 'topToBottom', matchThresh: 0.7, enableOddEvenKerf: true, focalLen: null, focalLength: null,
+      glbModel: null, purifierV3Gear: 35, backpackPurifierGear: 75, ap2miniPurifierGear: 0, xcsUsed: ['glbModel', 'purifierV3Gear', 'backpackPurifierGear', 'ap2miniPurifierGear', 'axis_y_transmission_ratio_roll_material'], fanGear: 3, purifierGear: 3, precautionCodes: ['FLAMMABLE', 'CLEAN_AFTER', 'ODOR_PROTECTION'] });
+    expect(mode.patches).toEqual({}); // xTool's own power/speed for the material are not applied over the stamp settings
     expect(new Set(mode.profileRefs)).toEqual(new Set(Object.keys(prof)));
     const want = {
       '#2366ff': ['FILL_VECTOR_ENGRAVING', { power: 55, speed: 400, repeat: 1, density: 300 }],
