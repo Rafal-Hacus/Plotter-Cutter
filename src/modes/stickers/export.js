@@ -8,6 +8,8 @@ import { artTransform, placeMatrix } from '../../nest.js';
 import { readOpts } from '../../settings.js';
 import { state } from '../../state.js';
 
+// what a PDF sticker prints from: the picture and the PDF, without the cut line when the kiss cut runs along it
+export const printOf = c => (c.kind === 'cut' && c.pdfCut ? { img: c.imgCut, pdf: c.pdfCut } : { img: c.img, pdf: c.pdf });
 // vec: for the print PDF, round stickers made from a PDF are left out here and drawn from the original PDF instead
 // A rotated PDF page is printed from its rendered image: the vector embed would come out unrotated.
 // (not when the cut line's layer is hidden in the picture: the vector page would print it)
