@@ -1,7 +1,7 @@
 // The stickers mode: adding designs, tracing their outlines and nesting them on the sheet.
 import { circleSvg, detectCircle } from '../../core/image.js';
 import { pagePaths } from '../../core/pdfpaths.js';
-import { stripCutColour, stripFillStroke } from '../../core/pdfcutstrip.js';
+import { isCutLoop, stripCutColour, stripCutLoops, stripFillStroke } from '../../core/pdfcutstrip.js';
 import { bbox } from '../../core/stamp.js';
 import { num } from '../../core/svg.js';
 import { isPdfFile, tick } from '../../core/util.js';
@@ -11,6 +11,7 @@ import { ensureLibs, pdfSource } from '../../lib/pdf.js';
 import { itemFiles, matchItems, registerJob, registerMode } from '../registry.js';
 import { prepareDesign, processDesign } from './design.js';
 import { renderStickerPreview, renderStickerStats } from './render.js';
+import { printOf } from './export.js';
 import { addRow, updateRow } from './rows.js';
 import { isMarkless } from '../vinyl.js';
 import { nestAll } from '../../nest.js';
@@ -71,13 +72,15 @@ registerMode('stickers', { compute: computeStickers, renderPreview: renderSticke
 //   kind 'trace': traced around the artwork with the kiss-cut offset, as for SVGs
 //   kind 'round': a circle, found on the page or set by hand (round stickers)
 // A cut line on a layer of its own (named Cut, CutContour, Kiss, Wykrój, Cięcie …) is left out of the print.
+// A cut line drawn as a plain stroke is left out of the print while the kiss cut runs along it (kind 'cut'): the
+// sticker then prints from a copy of the page without it (pdfCut, imgCut); traced or round, the page prints as it is.
 const CUT_LAYER = /cut|kiss|contour|wykr[oó]j|ci[eę]cie|kontur/i;
 // the sticker's SVG: the page picture, plus the circle or the PDF's cut lines (in page points, y down)
 export function pdfStickerSvg(c) {
   if (c.kind === 'round') return circleSvg(c);
   const lines = c.kind === 'cut' ? c.cutLines.map(r => `<path d="M${r.map(p => `${num(p[0])},${num(p[1])}`).join('L')}Z" fill="none" stroke="#e6007e" stroke-width="${num(Math.min(c.w, c.h) / 400)}"/>`).join('') : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${num(c.w)} ${num(c.h)}" width="${num(c.w)}pt" height="${num(c.h)}pt">`
-    + `<image href="${c.img}" x="0" y="0" width="${num(c.w)}" height="${num(c.h)}" preserveAspectRatio="none"/>${lines}</svg>`;
+    + `<image href="${printOf(c).img}" x="0" y="0" width="${num(c.w)}" height="${num(c.h)}" preserveAspectRatio="none"/>${lines}</svg>`;
 }
 async function addPdfStickers(file) {
   await ensureLibs();
@@ -91,11 +94,16 @@ async function addPdfStickers(file) {
     if (r.removed) { printBytes = r.bytes; spotCut = true; printPdf = await window.pdfjsLib.getDocument(pdfSource(r.bytes.slice())).promise; }
   } catch (e) { console.warn('Could not take the cut colour out of the print:', e); }
   // layers that hold the cut line: hidden in the picture (and the page is then printed from the picture)
-  let ocConfig, hidLayer = false;
-  try {
-    ocConfig = await printPdf.getOptionalContentConfig();
-    for (const [id, grp] of ocConfig) if (grp && CUT_LAYER.test(grp.name || '')) { ocConfig.setVisibility(id, false); hidLayer = true; }
-  } catch { ocConfig = null; }
+  // (the layers' visibility belongs to a document: set it on each copy that is drawn)
+  const layersOff = async doc => {
+    try {
+      const oc = await doc.getOptionalContentConfig();
+      let hid = false;
+      for (const [id, grp] of oc) if (grp && CUT_LAYER.test(grp.name || '')) { oc.setVisibility(id, false); hid = true; }
+      return { oc, hid };
+    } catch { return { oc: null, hid: false }; }
+  };
+  let { oc: ocConfig, hid: hidLayer } = await layersOff(printPdf);
   for (let i = 1; i <= pdf.numPages; i++) {
     const pg = await pdf.getPage(i), vp1 = pg.getViewport({ scale: 1 });
     // the PDF's cut lines: closed, stroked and not filled, longer than a few mm; in the picture's coordinates
@@ -107,16 +115,22 @@ async function addPdfStickers(file) {
     for (const p of pagePaths(ol.fnArray, ol.argsArray, OPS)) {
       if (!p.stroke) continue;
       for (const sp of p.subpaths) {
-        const a = sp.pts[0], z = sp.pts[sp.pts.length - 1];
-        if (!(sp.closed || Math.hypot(a[0] - z[0], a[1] - z[1]) < 0.5) || sp.pts.length < 3) continue;
-        const pts = sp.pts.map(([x, y]) => vp1.convertToViewportPoint(x, y));
-        const b = bbox([pts]);
-        if (!(b.w > 5 && b.h > 5)) continue; // (points: about 2 mm)
+        // closed, bigger than about 2 mm (the same test takes a stroke-only line out of the print below)
+        if (!isCutLoop(sp.pts, sp.closed)) continue;
+        const pts = sp.pts.map(([x, y]) => vp1.convertToViewportPoint(x, y)), b = bbox([pts]);
         if (!p.fill) cutLines.push(pts);
         else if (b.w * b.h >= pageArea * 0.1) filledStroked.push(pts);
       }
     }
-    let contourOff = false;
+    let contourOff = false, cutCopy = null;
+    if (cutLines.length && !spotCut && !hidLayer) {
+      // the stroke-only cut line: a copy of the page without it, printed while the kiss cut runs along it (a line in
+      // a spot colour or on a layer of its own is kept off the print already)
+      try {
+        const r = await stripCutLoops(window.PDFLib, printBytes.slice(), i - 1);
+        if (r.removed) cutCopy = { bytes: r.bytes, pdf: await window.pdfjsLib.getDocument(pdfSource(r.bytes.slice())).promise, lines: r.lines };
+      } catch (e) { console.warn('Could not take the cut line out of the print:', e); }
+    }
     if (!cutLines.length && filledStroked.length) {
       cutLines = filledStroked;
       // the one stroked shape that is the contour: its stroke is taken out of the print (the kiss cut runs on it)
@@ -125,23 +139,29 @@ async function addPdfStickers(file) {
           const r = await stripFillStroke(window.PDFLib, printBytes.slice(), i - 1);
           if (r.removed) {
             printBytes = r.bytes; printPdf = await window.pdfjsLib.getDocument(pdfSource(r.bytes.slice())).promise; contourOff = true;
-            // (the layers' visibility belongs to a document: set it again on the new one)
-            if (ocConfig) { ocConfig = await printPdf.getOptionalContentConfig(); for (const [id, grp] of ocConfig) if (grp && CUT_LAYER.test(grp.name || '')) ocConfig.setVisibility(id, false); }
+            ({ oc: ocConfig } = await layersOff(printPdf));
           }
         } catch (e) { console.warn('Could not take the outline out of the print:', e); }
       }
     }
-    const ppg = printPdf === pdf ? pg : await printPdf.getPage(i);
     const vp = pg.getViewport({ scale: Math.min(10, 3000 / Math.max(vp1.width, vp1.height)) }); // ~3000 px: 300 dpi up to ~25 cm
     const cv = document.createElement('canvas'); cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
-    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
-    await ppg.render({ canvasContext: g, viewport: vp, ...(ocConfig ? { optionalContentConfigPromise: Promise.resolve(ocConfig) } : {}) }).promise;
+    const g = cv.getContext('2d');
+    const draw = async (doc, oc) => {
+      const dp = doc === pdf ? pg : await doc.getPage(i);
+      g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+      await dp.render({ canvasContext: g, viewport: vp, ...(oc ? { optionalContentConfigPromise: Promise.resolve(oc) } : {}) }).promise;
+    };
+    let imgCut = null;
+    if (cutCopy) { await draw(cutCopy.pdf, (await layersOff(cutCopy.pdf)).oc); imgCut = cv.toDataURL('image/jpeg', 0.92); }
+    await draw(printPdf, ocConfig);
     const det = detectCircle(cv);
     // cut a little inside the detected edge, so no background shows if the cut lands a bit off
     const c = {
       img: cv.toDataURL('image/jpeg', 0.92), w: vp1.width, h: vp1.height, pdf: printBytes, page: i - 1, mbx: pg.view[0], mby: pg.view[1],
       rot: ((pg.rotate || 0) % 360 + 360) % 360, size: det ? det.size * 0.98 : 0.9, x: det ? det.x : 0, y: det ? det.y : 0, found: !!det,
-      cutLines, kind: cutLines.length ? 'cut' : det ? 'round' : 'trace', hidLayer, spotCut, contourOff
+      cutLines, kind: cutLines.length ? 'cut' : det ? 'round' : 'trace', hidLayer, spotCut, contourOff,
+      pdfCut: cutCopy && cutCopy.bytes, imgCut, lineOff: cutCopy ? cutCopy.lines : 0
     };
     cv.width = cv.height = 1;
     const d = prepareDesign(pdfStickerSvg(c), pdf.numPages > 1 ? `${file.name} p.${i}` : file.name);

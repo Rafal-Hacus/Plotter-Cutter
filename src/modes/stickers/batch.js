@@ -8,7 +8,7 @@ import { byId, saveFile, setMsg } from '../../dom.js';
 import { buildPlt } from '../../export/files.js';
 import { drawShapes, printPage } from '../../export/pdf-draw.js';
 import { embedSans, ensureLibs } from '../../lib/pdf.js';
-import { buildExport, exportName, stickerLoops, vecCircle } from './export.js';
+import { buildExport, exportName, printOf, stickerLoops, vecCircle } from './export.js';
 import { placeMatrix } from '../../nest.js';
 import { planSheets } from './plan.js';
 import { readOpts } from '../../settings.js';
@@ -38,10 +38,11 @@ async function drawVectorStickers(page, out, L, Hpt, cache) {
     const key = d.id;
     if (!cache.has(key)) {
       if (!cache.docs) cache.docs = new Map();
-      if (!cache.docs.has(c.pdf)) cache.docs.set(c.pdf, await PDFDocument.load(c.pdf, { ignoreEncryption: true }));
+      const src = printOf(c).pdf; // (without the cut line when the kiss cut runs along it)
+      if (!cache.docs.has(src)) cache.docs.set(src, await PDFDocument.load(src, { ignoreEncryption: true }));
       // the page as pdf.js drew it (its crop box, which c.w x c.h and the cut lines are measured in), not its media box:
       // a page cropped inside a bigger media box would land off its cut line by the difference
-      const pg = cache.docs.get(c.pdf).getPage(c.page);
+      const pg = cache.docs.get(src).getPage(c.page);
       cache.set(key, await out.embedPage(pg, { left: c.mbx, bottom: c.mby, right: c.mbx + c.w, top: c.mby + c.h }));
     }
     const emb = cache.get(key);

@@ -262,8 +262,11 @@ A PDF page added in Stickers is a sticker with its page as the artwork. **Kiss c
 
 - **Cut line from file** (picked when the PDF has one): the closed line drawn in the PDF, stroked and not filled
   (the usual cut line), at its own size in the PDF to start with. Drawn in a spot colour named like CutContour, Cut,
-  Kiss, Wykrój or Cięcie, or on a layer of its own named so, it is left out of the print; otherwise it prints with
-  the page.
+  Kiss, Wykrój or Cięcie, or on a layer of its own named so, it is left out of the print. Drawn as a plain thin
+  stroke in any colour (up to 0.7 mm wide, as most design programs draw it), it is left out of the print as well,
+  as long as the kiss cut runs along it; a thicker stroke along the same outline stays (it is usually the bleed: the
+  background drawn on past the cut). With **Trace artwork** or **Circle** the page prints as it is. A line inside a
+  form (a placed PDF) still prints with the page.
 - **Trace artwork**: traced around the artwork with the border set under Cut lines, as for SVGs.
 - **Circle** (round stickers): a circle found on the page, or set by hand.
 

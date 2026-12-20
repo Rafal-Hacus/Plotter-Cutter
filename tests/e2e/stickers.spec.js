@@ -75,27 +75,44 @@ test('PLT modifier "fix dense paths" keeps every outline (regression)', async ({
   noProblems(problems);
 });
 
+// magenta pixels (the cut line's colour) on every page of a PDF, rendered with the app's pdf.js at 2 px per mm
+const pdfMagenta = (page, bytes) => page.evaluate(async b64 => {
+  const pdf = await window.pdfjsLib.getDocument({ data: Uint8Array.from(atob(b64), c => c.charCodeAt(0)), isEvalSupported: false }).promise;
+  let n = 0;
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const pg = await pdf.getPage(i), vp = pg.getViewport({ scale: 2 * 25.4 / 72 }), cv = document.createElement('canvas');
+    cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
+    await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+    const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+    for (let k = 0; k < d.length; k += 4) if (d[k] > 180 && d[k + 1] < 80 && d[k + 2] > 80 && d[k + 2] < 200) n++;
+  }
+  return n;
+}, Buffer.from(bytes).toString('base64'));
+// magenta pixels in the pictures the PDF stickers print from (their rows' thumbnails)
+const thumbMagenta = page => page.evaluate(async () => Promise.all([...document.querySelectorAll('#list .thumb image')].map(async el => {
+  const u = decodeURIComponent(el.getAttribute('href') || '').match(/data:image\/jpeg;base64,[A-Za-z0-9+/=]+/)[0], im = new Image();
+  im.src = u; await im.decode();
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data; let n = 0;
+  for (let k = 0; k < d.length; k += 4) if (d[k] > 180 && d[k + 1] < 80 && d[k + 2] > 80 && d[k + 2] < 200) n++;
+  return n;
+})));
+
 test('a PDF sticker (picture + a cut line): the kiss cut follows the PDF\'s line; or traced; or a circle', async ({ page }) => {
   const problems = await openApp(page);
   await page.setInputFiles('#files', [fixture('sticker-cutline.pdf'), fixture('sticker-cutlayer.pdf')]);
   const rows = page.locator('#list li.design');
   await expect(rows).toHaveCount(2);
   const [line, layer] = [rows.nth(0), rows.nth(1)];
-  // the line in the PDF is found and used; on a layer of its own it is kept off the print
+  // the line in the PDF is found and used, and kept off the print: a plain stroked line while the kiss cut runs
+  // along it, a line on a layer of its own always
   await expect(line.locator('.m')).toHaveValue('cut');
-  await expect(line.locator('.status')).toContainText('Kiss cut along the line drawn in the PDF. It is part of the page, so it prints too');
+  await expect(line.locator('.status')).toContainText('Kiss cut along the line drawn in the PDF. The line is left out of the print.');
   await expect(layer.locator('.status')).toContainText('Its layer is left out of the print.');
-  // the pictures the stickers print from: the magenta line in the first, none in the second
-  const magenta = await page.evaluate(async () => Promise.all([...document.querySelectorAll('#list .thumb image')].map(async el => {
-    const u = decodeURIComponent(el.getAttribute('href') || '').match(/data:image\/jpeg;base64,[A-Za-z0-9+/=]+/)[0], im = new Image();
-    im.src = u; await im.decode();
-    const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
-    const d = g.getImageData(0, 0, c.width, c.height).data; let n = 0;
-    for (let k = 0; k < d.length; k += 4) if (d[k] > 180 && d[k + 1] < 80 && d[k + 2] > 80 && d[k + 2] < 200) n++;
-    return n;
-  })));
-  expect(magenta[0]).toBeGreaterThan(1000);
-  expect(magenta[1]).toBe(0);
+  // the pictures the stickers print from, and the print PDF (its pages drawn from the PDFs as vectors): no magenta line
+  expect(await thumbMagenta(page)).toEqual([0, 0]);
+  await enabled(page, 'exPdf');
+  expect(await pdfMagenta(page, await download(page, 'exPdf'))).toBe(0);
   // the cut line is 58 x 40 mm in the PDF: at its own height of 40 mm it comes out 58 mm wide
   await line.locator('.h').fill('40');
   await expect(line.locator('.status')).toContainText('Cut line 58 × 40 mm');
@@ -103,9 +120,11 @@ test('a PDF sticker (picture + a cut line): the kiss cut follows the PDF\'s line
   await enabled(page, 'exCut');
   const kiss = cutLayers((await download(page, 'exCut')).toString()).Kiss_cut;
   expect(kiss.some(k => { const b = bbox(k), w = b[2] - b[0], h = b[3] - b[1]; return Math.abs(Math.max(w, h) - 58) < 0.3 && Math.abs(Math.min(w, h) - 40) < 0.3; })).toBe(true); // (upright or turned)
-  // traced instead: the outline follows the artwork (a picture and a circle), not the box
+  // traced instead: the outline follows the artwork (a picture and a circle), not the box; the page prints as it is,
+  // its line too
   await line.locator('.m').selectOption('trace');
   await expect(line.locator('.status')).toContainText('Kiss cut traced around the artwork');
+  expect((await thumbMagenta(page))[0]).toBeGreaterThan(1000);
   // or a circle: its size and position fields appear
   await line.locator('.m').selectOption('round');
   await expect(line.locator('.circ')).toBeVisible();
